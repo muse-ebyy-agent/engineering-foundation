@@ -73,6 +73,27 @@ the root, main, revision and time. The caller owns authenticity. An earlier
 unprotected branch and a successful historical check can coexist. No live
 branch query or certification occurs.
 
+## Reading exercise: missing evidence is not a failure
+
+Work through one existing fixture by inspection: the
+`required check cannot be invented from workflow, CODEOWNERS or local data`
+case in the [verification tests](../../tests/m4/verification.test.ts). Its
+synthetic workspace contains a workflow declaring a `verify` job, a
+`CODEOWNERS` file, and a project-supplied `security-report.json` claiming
+`{"protected": true}`.
+
+| Question | Reading |
+|---|---|
+| What evidence is present? | A local workflow declaration. That supports `verification.ci` at `configured`, with execution `not-run`: a check is declared, not observed running. |
+| What evidence is missing? | Any trusted observation of the remote branch protection or required status checks. Nothing in the workspace can show that obligation. |
+| What is the result? | `verification.required-checks` reports availability `unknown` and assurance `unknown`, with the limitation `remote-obligation-unknown`. |
+| Why is that not a failure? | The local files neither prove nor disprove a remote obligation. `CODEOWNERS` names reviewers; it does not make a check required. `security-report.json` is a claim by the inspected project, so it is untrusted input, not evidence. |
+| What would change the reading? | A trusted external observation supplied by the caller, as in the GOV-001 historical protection case in the same test file. Even then the fact is historical: assurance and policy compliance stay `unknown`, and execution stays `not-run`. |
+
+The reading rule: `unknown` means the evidence needed for a judgement was
+not observed. Treat it as a question to resolve from a trusted source, not
+as a failed control and not as a passed one.
+
 ## Safety and coverage
 
 The [M3 reader](PROJECT-DISCOVERY.md) requires a stable canonical Linux tree
