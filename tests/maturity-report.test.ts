@@ -48,9 +48,9 @@ describe.skipIf(process.platform !== 'linux')('maturity report', () => {
     const before = state()
     const text = await report(root)
     expect(text).toContain('1. Code and architecture')
-    expect(text).toContain('Has      TypeScript Strictness (tsconfig.json); off: strictBindCallApply')
-    expect(text).toMatch(/Has {6}Unit Testing \(package\.json/u)
-    expect(text).toMatch(/Unknown {2}.*Test Coverage/u)
+    expect(text).toContain('Has       TypeScript Strictness (tsconfig.json); off: strictBindCallApply')
+    expect(text).toMatch(/Has +Unit Testing \(package\.json/u)
+    expect(text).toMatch(/Unknown +ESLint Configuration/u)
     expect(text).not.toMatch(/score|%/iu)
     expect(text.split('\n').length).toBeLessThanOrEqual(60)
     expect(state()).toEqual(before)
@@ -62,23 +62,23 @@ describe.skipIf(process.platform !== 'linux')('maturity report', () => {
   })
   test('shows a setting that fails the policy as a gap', async () => {
     const root = project({ ...sample, 'tsconfig.json': '{"compilerOptions":{"strict":false}}' })
-    expect(await report(root)).toMatch(/Gap {6}TypeScript Strictness \(tsconfig\.json\)/u)
+    expect(await report(root)).toMatch(/Gap +TypeScript Strictness \(tsconfig\.json\)/u)
   })
   test('says found, not has, when the audit could not judge', async () => {
     const root = project({ ...sample, 'tsconfig.app.json': '{"extends":"@nope/base/tsconfig.json"}' })
     const text = await report(root)
-    expect(text).toMatch(/Found {4}TypeScript Strictness/u)
-    expect(text).not.toMatch(/Has {6}TypeScript Strictness/u)
+    expect(text).toMatch(/Found +TypeScript Strictness/u)
+    expect(text).not.toMatch(/Has +TypeScript Strictness/u)
   })
   test('names the absence of cycles, and cites no file the audit did not tie to one', async () => {
-    expect(await report(project(sample))).toContain('Has      No circular dependencies')
+    expect(await report(project(sample))).toContain('Has       No circular dependencies')
     const root = project({
       ...sample,
       'src/a.ts': "import { b } from './b'\nexport const a = b\n",
       'src/b.ts': "import { a } from './a'\nexport const b = a\n"
     })
     // The audit records that there is a cycle, not which files form it.
-    expect((await report(root)).split('\n')).toContain('   Gap      Circular Dependencies')
+    expect((await report(root)).split('\n')).toContain('   Gap       Circular Dependencies')
   })
   test('shows the root tooling of a monorepo and a nested project that has findings', async () => {
     const root = project({
@@ -107,9 +107,9 @@ describe.skipIf(process.platform !== 'linux')('maturity report', () => {
       'packages/a/tsconfig.json': '{"compilerOptions":{"strict":false}}'
     })
     const [workspace, member] = (await report(root)).split('a (packages/a)')
-    expect(workspace).toContain('Gap      Circular Dependencies')
+    expect(workspace).toContain('Gap       Circular Dependencies')
     expect(workspace).not.toContain('packages/a/tsconfig.json')
-    expect(member).toContain('Gap      TypeScript Strictness (packages/a/tsconfig.json)')
+    expect(member).toContain('Gap       TypeScript Strictness (packages/a/tsconfig.json)')
   })
   test('does not repeat in the workspace what belongs to a member', async () => {
     const root = project({
@@ -126,7 +126,7 @@ describe.skipIf(process.platform !== 'linux')('maturity report', () => {
     })
     const [workspace, member] = (await report(root)).split('a (packages/a)')
     expect(workspace).not.toMatch(/^ {3}(Gap|Found)|risk:/mu)
-    expect(member).toContain('Gap      Circular Dependencies')
+    expect(member).toContain('Gap       Circular Dependencies')
     expect(member).toContain('risk: skipped-test-syntax')
   })
   test('names only the offending file of a gap in a single project', async () => {
@@ -135,7 +135,7 @@ describe.skipIf(process.platform !== 'linux')('maturity report', () => {
       'tsconfig.spec.json': '{"compilerOptions":{"strict":false}}',
       'tsconfig.a.json': '{"compilerOptions":{"strict":true}}'
     })
-    expect(await report(root)).toContain('Gap      TypeScript Strictness (tsconfig.spec.json)')
+    expect(await report(root)).toContain('Gap       TypeScript Strictness (tsconfig.spec.json)')
   })
   test('notes a risk on the line it concerns', async () => {
     const root = project({
@@ -158,6 +158,109 @@ describe.skipIf(process.platform !== 'linux')('maturity report', () => {
     const text = await report(project({ ...sample, ...many }))
     expect(text).toContain('more project(s) not shown')
     expect(text.split('\n').length).toBeLessThan(140)
+  })
+  describe('broken and not found', () => {
+    const manifest = (
+      scripts: Record<string, string>,
+      devDependencies: Record<string, string> = {}
+    ): string => JSON.stringify({ name: 'api', scripts, devDependencies })
+    const lock = (...names: string[]): string =>
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: Object.fromEntries(['', ...names.map((n) => 'node_modules/' + n)].map((k) => [k, {}]))
+      })
+    const workflow = (...steps: string[]): string =>
+      'on: [pull_request]\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n' +
+      steps.map((step) => `      - ${step}\n`).join('')
+    const api = {
+      'package.json': manifest({ lint: 'eslint "src/**/*.ts"', test: 'jest' }, { jest: '30.0.0' }),
+      'package-lock.json': lock('jest'),
+      '.github/workflows/ci.yml': workflow('run: npm ci', 'run: npm test -- --passWithNoTests')
+    }
+    const lines = async (files: Record<string, string>): Promise<string> =>
+      (await report(project(files)))
+        .split('\n')
+        .filter((l) => /^ {3}(Broken|Not found)/u.test(l))
+        .join('\n')
+
+    test('name the script, the missing steps and the threshold, with where they looked', async () => {
+      expect(await lines(api)).toBe(
+        [
+          '   Broken    "lint" script calls eslint, which is not in package.json or the lock file (package.json)',
+          '   Not found coverage threshold (looked in: package.json)',
+          '   Not found lint step in CI (looked in: .github/workflows/ci.yml)'
+        ].join('\n')
+      )
+    })
+    test.each([
+      ['the lock file brings the tool', { 'package-lock.json': lock('jest', 'eslint') }],
+      ['there is no lock file to confirm it', { 'package-lock.json': '' }]
+    ])('do not call a script broken when %s', async (_, change) => {
+      const files: Record<string, string> = { ...api, ...change }
+      if (!files['package-lock.json']) delete files['package-lock.json']
+      expect(await lines(files)).not.toContain('Broken')
+    })
+    test.each([
+      ['runs the script', 'run: npm run lint', {}],
+      ['runs it through another script', 'run: npm run verify', { verify: 'npm run lint && jest' }],
+      ['calls the linter', 'run: npx eslint .', {}],
+      ['runs a shell script that may lint', 'run: ./scripts/check.sh', {}],
+      ['runs make', 'run: make check', {}],
+      ['uses an action that may lint', 'uses: someone/quality-gate@v1', {}],
+      ['runs a command held in a variable', 'run: $CHECK_COMMAND', {}]
+    ])('say nothing about lint in CI when it %s', async (_, step, extra) => {
+      const scripts = { lint: 'eslint .', test: 'jest', ...extra }
+      const files = {
+        ...api,
+        'package.json': manifest(scripts, { jest: '30.0.0', eslint: '9.0.0' }),
+        '.github/workflows/ci.yml': workflow(step, 'run: npm test')
+      }
+      expect(await lines(files)).not.toContain('lint step')
+    })
+    test('look only at workflows that run on a push or a pull request', async () => {
+      const files = {
+        ...api,
+        '.github/workflows/ci.yml': workflow('run: npm test').replace(
+          '[pull_request]',
+          '{workflow_dispatch: {}}'
+        )
+      }
+      expect(await lines(files)).toContain(
+        'Not found workflow on push or pull request (looked in: .github/workflows)'
+      )
+    })
+    test('are not held back by a tool run from a path in a variable', async () => {
+      const step = 'run: yes | "$SDK/tools/bin/sdkmanager" "platforms;android-36"'
+      const files = { ...api, '.github/workflows/android.yml': workflow(step) }
+      expect(await lines(files)).toContain('Not found lint step in CI')
+    })
+    test('find a missing threshold beside a script that asks for a build configuration', async () => {
+      const scripts = { start: 'ng serve --configuration development', test: 'jest' }
+      expect(await lines({ ...api, 'package.json': manifest(scripts, { jest: '30.0.0' }) })).toContain(
+        'coverage threshold'
+      )
+    })
+    test('find a missing test step', async () => {
+      const files = { ...api, '.github/workflows/ci.yml': workflow('run: npm ci', 'run: npm run lint') }
+      expect(await lines(files)).toContain('Not found test step in CI')
+    })
+    test.each([
+      ['declares one', { 'jest.config.json': '{"coverageThreshold":{"global":{"lines":80}}}' }],
+      ['builds on a preset', { 'jest.config.js': "module.exports = { preset: 'shared' }\n" }],
+      ['imports another file', { 'jest.config.js': "module.exports = require('./base')\n" }]
+    ])('say nothing about coverage when the configuration %s', async (_, extra) => {
+      expect(await lines({ ...api, ...extra })).not.toContain('coverage')
+    })
+    test('note nothing when something could not be read', async () => {
+      expect(await lines({ ...api, 'packages/x/package.json': '{' })).toBe('')
+    })
+    test('do not change the audit document', async () => {
+      const { request } = parse(['audit', project(api)], '/', '1') as {
+        request: Parameters<typeof execute>[0]
+      }
+      const json = render(await execute(request, { schema: domain }), 'json', '1.0.0', validate)
+      expect(json).not.toMatch(/notes|Broken|Not found/u)
+    })
   })
   test('accepts the options that never change the output', () => {
     expect(() => parse(['report', '--no-color', '--non-interactive', '.'], '/', '1')).not.toThrow()

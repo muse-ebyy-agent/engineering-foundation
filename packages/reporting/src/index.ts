@@ -251,5 +251,6 @@ export function render(
   if (format === 'json') return json
   if (format === 'human') return bounded(human(report))
   requireValid(report.command === 'audit')
-  return bounded(summary(report as Extract<ReportDocument, { command: 'audit' }>))
+  const notes = o.command === 'audit' ? (o.notes ?? []) : []
+  return bounded(summary(report as Extract<ReportDocument, { command: 'audit' }>, notes))
 }

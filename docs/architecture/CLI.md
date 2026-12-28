@@ -178,3 +178,10 @@ layer with what was found, the files that show it, and what reading could not te
 folder with nothing found gets one line, and after six projects the rest are only counted. A line
 says `Has` or `Gap` only when the policy was evaluated, and `Found` when something is declared but
 could not be judged. There is no score and no JSON form; `audit` keeps the full evidence.
+
+The page also notes what reading can settle and the audit does not decide. `Broken`: a `lint`,
+`test`, `build` or `typecheck` script calls a tool that is in no manifest and not in the npm or pnpm
+lock file. `Not found`: no lint or test step in the GitHub workflows that run on push or pull
+request, or no coverage threshold in the places the line names. Nothing is noted in doubt: a step
+that may hide a check (shell script, `make`, unknown action, reusable workflow), a configuration
+that builds on another, or anything left unread. These notes are not part of `audit` or its JSON.

@@ -5,6 +5,7 @@ import {
   createPolicyEvaluator,
   official,
   type Audit,
+  type Note,
   type Check
 } from '@eft/assessment'
 import { discover, type Discovery } from '@eft/discovery'
@@ -31,7 +32,7 @@ export interface Context {
   readonly clock?: () => Date
 }
 type Assessment = {
-  readonly audit: Required<Audit>
+  readonly audit: Required<Omit<Audit, 'notes'>>
   readonly policy: PolicyReference
   readonly catalog: readonly (Pick<Check, 'id' | 'layer' | 'name'> & { number: number })[]
   readonly filters: Filters
@@ -40,7 +41,12 @@ export type Outcome =
   | { readonly command: 'detect'; readonly discovery: Discovery }
   | (Assessment &
       (
-        | { readonly command: 'audit'; readonly evaluations: readonly PolicyEvaluation[] }
+        | {
+            readonly command: 'audit'
+            readonly evaluations: readonly PolicyEvaluation[]
+            /** For the one page report only; the audit document does not carry them. */
+            readonly notes?: readonly Note[]
+          }
         | { readonly command: 'plan'; readonly document: PlanningDocument }
       ))
 export class OperationError extends Error {}
@@ -112,7 +118,15 @@ async function compose(request: Request, context: Context): Promise<Outcome> {
     const evaluator = createPolicyEvaluator(context.schema)
     const definition = evaluator.community(workspace)
     const evaluations = evaluator.evaluate(workspace, run, definition)
-    return { command, audit, policy: definition.reference, catalog, filters, evaluations }
+    return {
+      command,
+      audit,
+      policy: definition.reference,
+      catalog,
+      filters,
+      evaluations,
+      notes: data.notes ?? []
+    }
   }
   const planner = createPlanner(context.schema)
   const definition = planner.community(audit)

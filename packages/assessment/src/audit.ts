@@ -20,6 +20,7 @@ import { required, type ProtectionObservation, type Observer, type View } from '
 
 import type { Check } from './check.js'
 import { official } from './catalog.js'
+import { notes, type Note } from './notes.js'
 export { official, type ProtectionObservation }
 export type { Check }
 
@@ -46,6 +47,7 @@ function projectView(data: Snapshot, { workspace, scope }: AssessmentContext): V
 
 export interface Audit extends Discovery {
   run?: AssessmentRun
+  notes?: readonly Note[]
 }
 
 // Only pass the trusted EFT schema, never a file from the audited directory.
@@ -108,7 +110,9 @@ export function createAudit(
             if (tech === 'angular' && nxProject)
               return { applicability: 'unknown', limitations: ['inconclusive-nx-framework'] }
             // Presence-only ecosystems say nothing about script files found beside them.
-            const signals = view.technologies.filter((t) => t.category !== 'ecosystem' || t.id === 'javascript')
+            const signals = view.technologies.filter(
+              (t) => t.category !== 'ecosystem' || t.id === 'javascript'
+            )
             const scripts = [...view.texts.keys()].some((p) => view.owns(p) && /\.[cm]?[jt]sx?$/.test(p))
             if (generalIssues.length || !view.technologies.length || (!signals.length && scripts))
               return { applicability: 'unknown', limitations: ['insufficient-technology-signals'] }
@@ -257,6 +261,6 @@ export function createAudit(
       workspace,
       scopes
     })
-    return { ...discovery, run }
+    return { ...discovery, run, notes: notes(data, workspace) }
   }
 }

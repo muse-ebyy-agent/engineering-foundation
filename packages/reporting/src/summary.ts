@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
+import type { Outcome } from '@eft/application'
 import type { ReportDocument } from './report.generated.js'
+import { safeText } from './presentation.js'
 
 type Audit = Extract<ReportDocument, { command: 'audit' }>
+type Note = NonNullable<Extract<Outcome, { command: 'audit' }>['notes']>[number]
 type State = 'Gap' | 'Has' | 'Found' | 'Unknown'
 interface Item {
   readonly state: State
@@ -130,34 +133,52 @@ function merge(into: Map<string, Item>, from: Map<string, Item>): void {
   }
 }
 
-function section(report: Audit, title: string, items: Map<string, Item>): string[] {
+/** The first files of a list, and how many more there are. */
+function cite(files: Iterable<string>): string {
+  const listed = [...files].sort()
+  const rest = listed.length - shownFiles
+  if (!listed.length) return ''
+  return `${listed.slice(0, shownFiles).map(safeText).join(', ')}${rest > 0 ? `, +${rest}` : ''}`
+}
+const line = (state: string, text: string): string => `   ${state.padEnd(10)}${text}`
+function noted(note: Note): string {
+  const where = cite(note.files)
+  return line(
+    note.state,
+    `${safeText(note.text)} (${note.state === 'Not found' ? 'looked in: ' : ''}${where})`
+  )
+}
+
+function section(report: Audit, title: string, items: Map<string, Item>, notes: readonly Note[]): string[] {
   const lines = ['', title]
   for (const [index, name] of titles.entries()) {
     const entries = report.result.catalog.filter((c) => c.number === index + 1 && items.has(c.id))
     if (!entries.length) continue
     lines.push(`${index + 1}. ${name}`)
+    const here = notes.filter((n) => n.layer === index + 1)
+    lines.push(...here.filter((n) => n.state === 'Broken').map(noted))
     for (const entry of entries) {
       const { state, files, off, risks } = items.get(entry.id)!
       if (state === 'Unknown') continue
-      const listed = [...files].sort()
-      const rest = listed.length - shownFiles
-      const where = listed.length
-        ? ` (${listed.slice(0, shownFiles).join(', ')}${rest > 0 ? `, +${rest}` : ''})`
-        : ''
+      const listed = cite(files)
       const exception =
         (off.size ? `; off: ${[...off].sort().join(', ')}` : '') +
         (risks.size ? `; risk: ${[...risks].sort().join(', ')}` : '')
       const label = state === 'Has' ? (satisfied[entry.id] ?? entry.name) : entry.name
-      lines.push(`   ${state.padEnd(8)} ${label}${where}${exception}`)
+      lines.push(line(state, `${label}${listed ? ` (${listed})` : ''}${exception}`))
     }
-    const unknown = entries.filter((e) => items.get(e.id)!.state === 'Unknown')
-    if (unknown.length) lines.push(`   Unknown  ${unknown.map((e) => e.name).join(', ')}`)
+    lines.push(...here.filter((n) => n.state === 'Not found').map(noted))
+    // What a note already speaks about is not also listed as unknown.
+    const unknown = entries.filter(
+      (e) => items.get(e.id)!.state === 'Unknown' && !here.some((n) => n.capability === e.id)
+    )
+    if (unknown.length) lines.push(line('Unknown', unknown.map((e) => e.name).join(', ')))
   }
   return lines
 }
 
 /** One page over an audit already validated. It adds no observation of its own. */
-export function summary(report: Audit): string {
+export function summary(report: Audit, notes: readonly Note[] = []): string {
   const { projects } = report.result.workspace
   const own = new Map(projects.map((p) => [p.id as string, collect(report, p.id)]))
   // Listing that a folder was searched for documents is not something found in it.
@@ -167,27 +188,36 @@ export function summary(report: Audit): string {
       (e) => idOf(e.scope) === id && e.evidence.some((x) => x.description !== 'recognized-document-inventory')
     )
   // A nested folder with nothing observed, such as a generated native shell, gets one line only.
-  const assessed = projects.filter((p) => p.relativePath === '.' || observed(p.id))
+  const assessed = projects.filter(
+    (p) => p.relativePath === '.' || observed(p.id) || notes.some((n) => n.project === p.relativePath)
+  )
+  // Notes about the root belong to the workspace section when the root is not a project of its own.
+  const root = projects.some((p) => p.relativePath === '.')
+  const at = (path: string): Note[] => notes.filter((n) => n.project === path)
+  const shared = [...at(''), ...(root ? [] : at('.'))]
   const others = projects.filter((p) => !assessed.includes(p))
   const workspace = collect(report, '')
   const lines = [
     'Engineering Foundation — maturity report',
     'Read only, nothing was run. "Has" meets the policy on what is declared, not on what runs.',
-    '"Found" is declared but could not be judged. "Unknown" means reading was not enough.'
+    '"Found" is declared but could not be judged. "Unknown" means reading was not enough.',
+    '"Broken" cannot work as declared. "Not found" was searched only where the line says.'
   ]
   if (report.limitations.length)
     lines.push(`Not everything was read (${report.limitations.join(', ')}). Something may be missing.`)
   const only = assessed.length === 1 && assessed[0]!.relativePath === '.' ? assessed[0]! : undefined
   if (only) {
     merge(own.get(only.id)!, workspace)
-    lines.push(...section(report, only.name, own.get(only.id)!))
+    lines.push(...section(report, only.name, own.get(only.id)!, [...shared, ...at('.')]))
   } else {
-    if (workspace.size) lines.push(...section(report, 'Workspace', workspace))
+    if (workspace.size) lines.push(...section(report, 'Workspace', workspace, shared))
     // Projects with a gap come first, so that the limit never hides one behind a clean one.
-    const gaps = (id: string): number => [...own.get(id)!.values()].filter((i) => i.state === 'Gap').length
+    const gaps = (id: string): number =>
+      [...own.get(id)!.values()].filter((i) => i.state === 'Gap').length +
+      at(projects.find((p) => p.id === id)!.relativePath).filter((n) => n.state === 'Broken').length
     const ordered = [...assessed].sort((a, b) => gaps(b.id) - gaps(a.id))
     for (const p of ordered.slice(0, shownProjects))
-      lines.push(...section(report, `${p.name} (${p.relativePath})`, own.get(p.id)!))
+      lines.push(...section(report, `${p.name} (${p.relativePath})`, own.get(p.id)!, at(p.relativePath)))
     const hidden = ordered.slice(shownProjects)
     if (hidden.length)
       lines.push(
