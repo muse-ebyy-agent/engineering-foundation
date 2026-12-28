@@ -53,7 +53,7 @@ function commands(line: string): string[][] {
   return line
     .replace(/(^|\s)#[^\n]*/gu, '$1')
     .replace(/\\\r?\n/gu, ' ')
-    .split(/&&|\|\||[;|&\n]/u)
+    .split(/&&|\|\||\$\(+|[;|&\n()`]/u)
     .map((part) => part.trim().split(/\s+/u))
     .map((words) => {
       while (words.length && /^(\w+=.*|cross-env|then|do|else|time)$/u.test(words[0]!)) words.shift()
@@ -177,7 +177,13 @@ function ciNotes(snapshot: Snapshot): Note[] {
     if (!/^\.github\/workflows\/[^/]+\.ya?ml$/u.test(path)) continue
     const on = document['on']
     const triggers = typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys(data(on))
-    if (!triggers.some((t) => t === 'push' || t === 'pull_request' || t === 'pull_request_target')) continue
+    // A push filtered to tags alone publishes; it does not gate a change.
+    const push = data(data(on)['push'])
+    const tagsOnly = push['tags'] !== undefined && push['branches'] === undefined && !push['branches-ignore']
+    const gating = triggers.some(
+      (t) => t === 'pull_request' || t === 'pull_request_target' || (t === 'push' && !tagsOnly)
+    )
+    if (!gating) continue
     gates.push(path)
     for (const job of Object.values(data(document['jobs'])).map(data)) {
       if (job['uses'] !== undefined) seen.hidden = true

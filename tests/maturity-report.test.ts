@@ -240,6 +240,15 @@ describe.skipIf(process.platform !== 'linux')('maturity report', () => {
         'coverage threshold'
       )
     })
+    test('read past command substitutions and workflows that only publish tags', async () => {
+      const gate = workflow('run: |\n          MAJOR=$(echo "$TAG" | cut -d. -f1)', 'run: npm test')
+      const release = workflow('run: ./scripts/publish.sh').replace(
+        '[pull_request]',
+        "{push: {tags: ['v*']}}"
+      )
+      const files = { ...api, '.github/workflows/ci.yml': gate, '.github/workflows/release.yml': release }
+      expect(await lines(files)).toContain('Not found lint step in CI (looked in: .github/workflows/ci.yml)')
+    })
     test('find a missing test step', async () => {
       const files = { ...api, '.github/workflows/ci.yml': workflow('run: npm ci', 'run: npm run lint') }
       expect(await lines(files)).toContain('Not found test step in CI')

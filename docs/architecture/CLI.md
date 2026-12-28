@@ -182,6 +182,6 @@ could not be judged. There is no score and no JSON form; `audit` keeps the full 
 The page also notes what reading can settle and the audit does not decide. `Broken`: a `lint`,
 `test`, `build` or `typecheck` script calls a tool that is in no manifest and not in the npm or pnpm
 lock file. `Not found`: no lint or test step in the GitHub workflows that run on push or pull
-request, or no coverage threshold in the places the line names. Nothing is noted in doubt: a step
+request (a push of tags alone does not count), or no coverage threshold in the places the line names. Nothing is noted in doubt: a step
 that may hide a check (shell script, `make`, unknown action, reusable workflow), a configuration
 that builds on another, or anything left unread. These notes are not part of `audit` or its JSON.
